@@ -31,6 +31,7 @@ your way so you can just write tests. Zero-setup unit testing is just one `#incl
     - [Skipping Tests](#skipping-tests)
     - [Expected Failures](#expected-failures)
   - [Floating-Point Comparisons](#floating-point-comparisons)
+  - [Crash Handling](#crash-handling)
   - [Resource Cleanup](#resource-cleanup)
     - [C: TEC_TRY_BLOCK](#c-the-tec_try_block)
     - [C++: try-catch](#c-trycatch)
@@ -159,7 +160,20 @@ TEC(memory, test_allocation) { /* ... */ }
 
 ## Assertion API
 
-The library provides a straightforward set of assertions. On failure, it prints the file, line number, and the failed expression.
+The library provides a straightforward set of assertions. On failure, it prints the line number, the failed expression, and the actual values.
+
+Every `TEC_ASSERT_*` macro has a `TEC_EXPECT_*` twin:
+- `TEC_ASSERT_*` records the failure and **stops** the current test.
+- `TEC_EXPECT_*` records the failure and **keeps running** the test, so you see every failing check at once.
+
+```c
+TEC(user, parse) {
+    user_t u = parse_user("alice,30");
+    TEC_ASSERT_NOT_NULL(u.name);     // no point continuing without a name
+    TEC_EXPECT_STR_EQ(u.name, "alice");
+    TEC_EXPECT_EQ(u.age, 30);        // reported even if the line above fails
+}
+```
 
 | Macro                           | Description                                       | Example Usage                                    |
 |---------------------------------|---------------------------------------------------|--------------------------------------------------|
@@ -176,10 +190,10 @@ The library provides a straightforward set of assertions. On failure, it prints 
 | `TEC_ASSERT_LT(a, b)`           | Asserts that `a < b`.                             | `TEC_ASSERT_LT(temp, limit);`                    |
 | `TEC_ASSERT_LE(a, b)`           | Asserts that `a <= b`.                            | `TEC_ASSERT_LE(retries, max_retries);`           |
 | **Floating-Point**              |                                                   |                                                  |
-| `TEC_ASSERT_FLOAT_EQ(a, b)`     | Asserts floating-point equality with tolerance.   | `TEC_ASSERT_FLOAT_EQ(result, 3.14159);`          |
+| `TEC_ASSERT_FLOAT_EQ(a, b)`     | Asserts floating-point equality (relative tolerance). | `TEC_ASSERT_FLOAT_EQ(result, 3.14159);`      |
 | `TEC_ASSERT_NEAR(a, b, tol)`    | Asserts values are within tolerance.              | `TEC_ASSERT_NEAR(actual, 1.0, 0.001);`           |
 | **String & Pointer**            |                                                   |                                                  |
-| `TEC_ASSERT_STR_EQ(a, b)`       | Asserts that two strings are equal.               | `TEC_ASSERT_STR_EQ(msg, "OK");`                  |
+| `TEC_ASSERT_STR_EQ(a, b)`       | Asserts that two strings are equal (C strings, or `std::string` in C++). | `TEC_ASSERT_STR_EQ(msg, "OK");` |
 | `TEC_ASSERT_NULL(ptr)`          | Asserts that pointer is `NULL`.                   | `TEC_ASSERT_NULL(response);`                     |
 | `TEC_ASSERT_NOT_NULL(ptr)`      | Asserts that pointer is not `NULL`.               | `TEC_ASSERT_NOT_NULL(data);`                     |
 | `TEC_ASSERT_FUNC_NOT_NULL(fn)`  | Asserts that a function pointer is not NULL.      | `TEC_ASSERT_FUNC_NOT_NULL(callback);`            |
@@ -187,6 +201,11 @@ The library provides a straightforward set of assertions. On failure, it prints 
 | `TEC_SKIP(reason)`              | Skips the current test and reports reason.        | `TEC_SKIP("Not implemented yet.");`              |
 | **C++ Exception Testing**       |                                                   |                                                  |
 | `TEC_ASSERT_THROWS(stmt, type)` | Asserts `stmt` throws exception `type`. (C++ only)| `TEC_ASSERT_THROWS(func(), std::runtime_error);` |
+
+> All of the above (except `TEC_SKIP`) are also available as `TEC_EXPECT_*`
+> (e.g. `TEC_EXPECT_EQ`, `TEC_EXPECT_STR_EQ`, `TEC_EXPECT`), which don't stop the test on failure.
+
+Tests run in the order they are defined, grouped by suite.
 
 
 ---
@@ -350,8 +369,12 @@ TEC_XFAIL(incomplete, test_not_implemented_yet) {
 
 ### Floating-Point Comparisons
 Comparing floating-point numbers for exact equality is often a mistake.
-- `TEC_ASSERT_FLOAT_EQ(a, b)` is a convenient macro that compares a and b using
-a small, default tolerance `(DBL_EPSILON * 4.0)`. It's useful for most common cases.
+- `TEC_ASSERT_FLOAT_EQ(a, b)` checks that a and b are equal within 4 machine
+epsilons **relative to their magnitude**, so it works the same for `1e-10` and
+`1e10`. Precision follows the least precise operand: comparing a `float` with
+a `double` literal (`TEC_ASSERT_FLOAT_EQ(f, 3.14)`) compares at `float`
+precision. NaN never compares equal; equal infinities do. Because the tolerance
+is relative, use `TEC_ASSERT_NEAR` when comparing against `0`.
 - `TEC_ASSERT_NEAR(a, b, tolerance)` gives you explicit control over the maximum
 allowed difference. Use this when you need a specific tolerance for your calculations.
 ```c
@@ -366,6 +389,29 @@ TEC(math, test_floating_point) {
 }
 ```
 > See the full list of assertions in the **[Assertion API](#assertion-api)**.
+
+### Crash Handling
+A test that crashes (segfault, `abort()`, failed `assert()`, stack overflow, ...)
+is reported as a failed test and the runner **continues with the next test**:
+
+```
+SUITE: parser (parser_tests.c)
+  ✗ handles_empty_input - crashed (35.000 us)
+    ✗ Crashed: SIGSEGV (segmentation fault)
+    │ Last assertion reached: tests/parser_tests.c:42
+  ✓ handles_long_input (3.000 us)
+```
+
+Output is flushed after every test, so nothing is lost even when stdout is piped.
+
+- Recovery is available on POSIX systems (Linux, macOS, BSD). On Windows, or
+  when building in strict ISO C mode where POSIX signals aren't available
+  (e.g. `-std=c11` on glibc), a crash is still reported with the test name
+  before the process exits, but the run can't continue.
+- Handlers already installed by other tools (e.g. AddressSanitizer) are left
+  untouched, and the original handlers are restored when the run finishes.
+- Define `TEC_NO_CRASH_HANDLER` before including `tec.h` to disable crash
+  handling entirely.
 
 ### Resource Cleanup
 When an assertion fails, `tec.h` immediately stops the test. In C, this is done
@@ -399,6 +445,12 @@ TEC(cleanup, test_with_cleanup) {
     free(buffer);
 }
 ```
+
+> [!NOTE]
+> As with any `setjmp`-based code, a local variable that is **modified inside**
+> the block and **read after** it must be declared `volatile`
+> (e.g. `int *volatile p = NULL;`). Assertions after the block keep
+> working normally and still stop the test on failure.
 
 #### C++: `try...catch`
 In C++, assertion failures throw a [`tec_assertion_failure`](#exception-handling)

@@ -26,14 +26,8 @@ TEC(formatter_macros, test_large_unsigned_types) {
     size_t s_t = (size_t)-1;
     TEC_ASSERT_EQ(s_t, (size_t)-1);
 
-// The uint64_t type is only distinct from size_t on 32-bit systems.
-// On 64-bit systems, the _Generic macro omits this case, and a uint64_t
-// value will be correctly handled by the size_t case. This test ensures
-// it works on both architectures.
-#ifndef TEC_64BIT_SYSTEM_SIZE_T_CONFLICT_UINT64
     uint64_t u64 = UINT64_MAX;
     TEC_ASSERT_EQ(u64, (uint64_t)18446744073709551615ULL);
-#endif
 }
 
 TEC(formatter_macros, test_floating_point_types) {

@@ -4,7 +4,9 @@
 
 TEC_XFAIL(framework, teardown_with_cleanup) {
     // TEC_SKIP("Fails intentionally to demonstrate try/teardown.");
-    int *value = NULL;
+    /* volatile: assigned inside the TEC_TRY_BLOCK and read after a longjmp
+     * out of it; otherwise its value is indeterminate (C11 7.13.2.1). */
+    int *volatile value = NULL;
 
     // TRY BLOCK: Contains setup and assertions.
     // If an assert fails, execution jumps past this block.

@@ -14,22 +14,35 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Build and test (Linux)
-        if: runner.os == 'Linux'
+      - name: Build and test (Unix)
+        if: runner.os != 'Windows'
         run: make workflow_test
 
-      - name: Force C++ compilation check (Linux)
-        if: runner.os == 'Linux'
+      - name: Strict ISO C11 (no POSIX extensions)
+        if: runner.os != 'Windows'
         run: |
-          cmake -S . -B build -G "Ninja" -DTEC_FORCE_CPP=ON
-          cmake --build build --target workflow_test
+          make clean
+          make workflow_test CFLAGS="-std=c11 -Wall -Wextra -pedantic"
+
+      - name: Force C++ compilation check (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          cmake -S . -B build-cpp -DTEC_FORCE_CPP=ON
+          cmake --build build-cpp --target workflow_test
+
+      - name: C++ without exceptions (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          cmake -S . -B build-cpp-noexc -DTEC_FORCE_CPP=ON -DCMAKE_CXX_FLAGS=-fno-exceptions
+          cmake --build build-cpp-noexc --target workflow_test
 
       - name: Configure (Windows, MSVC)
         if: runner.os == 'Windows'
